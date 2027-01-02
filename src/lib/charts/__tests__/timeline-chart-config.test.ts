@@ -85,6 +85,11 @@ describe('getTimelineOption', () => {
     ]);
   });
 
+  it('turns sampling off for a line with a gap', () => {
+    const option = getTimelineOption([[1_000, 5], [2_000, null], [9_000, null], [10_000, 5]], '--chart-cpu', false);
+    expect((option.series as LineSeriesOption[])[0].sampling).toBe('none');
+  });
+
   it('falls back to a one-hour window when series data is empty', () => {
     const before = Date.now();
     const option = getTimelineOption([], '--chart-cpu', false);
@@ -184,10 +189,15 @@ describe('TIMELINE_METRICS', () => {
     expect(byKey.networkTx.extract(baseRow)).toBe(4_000);
   });
 
-  it('falls back to 0 when a field is null or undefined', () => {
-    const emptyRow = {} as DockerStatsRow;
-    for (const metric of TIMELINE_METRICS) {
-      expect(metric.extract(emptyRow)).toBe(0);
-    }
+  it('reports a metric that was not measured as null', () => {
+    const row = {
+      cpu_percent: null,
+      memory_percent: null,
+      block_io_read_bytes_per_sec: null,
+      block_io_write_bytes_per_sec: null,
+      network_rx_bytes_per_sec: null,
+      network_tx_bytes_per_sec: null,
+    } as DockerStatsRow;
+    expect(TIMELINE_METRICS.map((metric) => metric.extract(row))).toEqual([null, null, null, null, null, null]);
   });
 });

@@ -1,13 +1,14 @@
 import { describe, it, expect, mock } from 'bun:test';
 import { render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
+import type { ChartPoint } from '@/lib/charts/gaps';
 import type { DockerStatsRow } from '@/types/docker';
 import type { MetricType } from '@/components/docker/MetricCheckboxes';
 
 mock.module('@/components/docker/HistoricalMetricChart', () => ({
   default: (props: {
     title: string;
-    dataPoints: { timestamp: number; value: number }[];
+    dataPoints: ChartPoint[];
     colorVar: string;
     from: number;
     to: number;
@@ -93,24 +94,29 @@ describe('HistoricalChartsGrid', () => {
 
   it('extracts metric values from rows into data points', () => {
     renderGrid({ selectedMetrics: new Set<MetricType>(['cpu']) });
-    const points = JSON.parse(
-      screen.getByTestId('metric-chart').getAttribute('data-points') ?? '[]',
-    ) as { timestamp: number; value: number }[];
-    expect(points).toHaveLength(2);
-    expect(points[0].value).toBe(25);
-    expect(points[1].value).toBe(30);
-    expect(points[0].timestamp).toBe(new Date('2024-01-01T00:00:00Z').getTime());
+    const points: unknown = JSON.parse(screen.getByTestId('metric-chart').getAttribute('data-points') ?? '[]');
+    expect(points).toEqual([
+      [Date.parse('2024-01-01T00:00:00Z'), 25],
+      [Date.parse('2024-01-01T00:00:01Z'), 30],
+    ]);
   });
 
-  it('defaults missing metric fields to zero', () => {
+  it('draws no point for a metric that was not measured', () => {
     renderGrid({
-      data: [makeRow({ cpu_percent: undefined })],
-      selectedMetrics: new Set<MetricType>(['cpu']),
+      data: [
+        makeRow({
+          cpu_percent: null,
+          memory_percent: null,
+          block_io_read_bytes_per_sec: null,
+          block_io_write_bytes_per_sec: null,
+          network_rx_bytes_per_sec: null,
+          network_tx_bytes_per_sec: null,
+        }),
+      ],
+      selectedMetrics: new Set<MetricType>(['cpu', 'memory', 'blockRead', 'blockWrite', 'networkRx', 'networkTx']),
     });
-    const points = JSON.parse(
-      screen.getByTestId('metric-chart').getAttribute('data-points') ?? '[]',
-    ) as { value: number }[];
-    expect(points[0].value).toBe(0);
+    const points = screen.getAllByTestId('metric-chart').map((chart) => chart.getAttribute('data-points'));
+    expect(points).toEqual(['[]', '[]', '[]', '[]', '[]', '[]']);
   });
 
   it('passes the from and to bounds and the metric color through to each chart', () => {
