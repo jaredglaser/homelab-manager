@@ -9,6 +9,7 @@ import { handleStackDeploy, handleStackUpdate, handleStackTeardown, handleStackC
 import { handleContainerEvents } from './routes/containers-events';
 import { handleContainerStart, handleContainerStop, handleContainerRestart } from './routes/containers';
 import { createAgentImageResolver, resolveRunningAgentDigest } from './lib/agent-image';
+import { moveTagToUpdatedImage } from './lib/updated-image-tag';
 import { handleExecSocket, handleExecMessage } from './routes/exec';
 import { handleAgentUpdate } from './routes/agent-update';
 import { handleTlsChallenge, handleTlsEnroll, HTTP_ENROLLMENT_ALLOWED_PATHS_TEXT, isFileReadable, resolveTlsStartup } from './lib/tls-enroll';
@@ -251,3 +252,5 @@ if (!stacksStat?.isDirectory()) {
   }
 }
 console.info(`Agent listening on port ${PORT} (${tlsConfig ? 'HTTPS' : 'HTTP'})`);
+
+void moveTagToUpdatedImage(docker, AGENT_CONTAINER_NAME, agentEnv.AGENT_IMAGE);
